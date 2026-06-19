@@ -98,6 +98,9 @@
       var initialContextApplied = false;
       var activeTicketId = '';
       var ticketMonitorTimer = null;
+      var codeBlockStyleObserver = null;
+      var codeBlockStyleRoots = [];
+      var codeBlockStyleTimer = null;
 
       function setStatus(message) {
         if (statusEl) statusEl.textContent = message;
@@ -170,6 +173,73 @@
         if (value === true) {
           el.setAttribute(attributeName, 'true');
         }
+      }
+
+      function getCodeBlockSizingCss() {
+        return [
+          '.cb-message__content.assistant-message { max-width: 100% !important; box-sizing: border-box !important; }',
+          '.cb-message-text { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }',
+          '.code-block-wrapper, .markdown-body .code-block-wrapper { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }',
+          '.code-block-header, .markdown-body .code-block-header { width: 100% !important; box-sizing: border-box !important; }',
+          '.code-block-body { width: auto !important; max-width: 100% !important; box-sizing: border-box !important; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }'
+        ].join('\n');
+      }
+
+      function injectCodeBlockSizing(root) {
+        if (!root || typeof root.querySelector !== 'function') return;
+        var hasCodeBlockTarget = root.querySelector('.cb-message__content, .cb-message-text, .code-block-wrapper, .code-block-body');
+        if (!hasCodeBlockTarget || root.querySelector('#c7o-code-block-sizing')) return;
+
+        var style = document.createElement('style');
+        style.id = 'c7o-code-block-sizing';
+        style.textContent = getCodeBlockSizingCss();
+        root.appendChild(style);
+      }
+
+      function walkOpenShadowRoots(root, callback) {
+        if (!root || typeof root.querySelectorAll !== 'function') return;
+        callback(root);
+        Array.prototype.forEach.call(root.querySelectorAll('*'), function (el) {
+          if (el.shadowRoot) {
+            walkOpenShadowRoots(el.shadowRoot, callback);
+          }
+        });
+      }
+
+      function scheduleCodeBlockSizing() {
+        if (codeBlockStyleTimer) return;
+        codeBlockStyleTimer = window.setTimeout(function () {
+          codeBlockStyleTimer = null;
+          applyCodeBlockSizing();
+        }, 100);
+      }
+
+      function observeCodeBlockRoot(root) {
+        if (!codeBlockStyleObserver || codeBlockStyleRoots.indexOf(root) !== -1) return;
+        codeBlockStyleRoots.push(root);
+        codeBlockStyleObserver.observe(root, {
+          childList: true,
+          subtree: true
+        });
+      }
+
+      function applyCodeBlockSizing() {
+        if (!botEl || !botEl.shadowRoot) return;
+        if (!codeBlockStyleObserver && window.MutationObserver) {
+          codeBlockStyleObserver = new MutationObserver(scheduleCodeBlockSizing);
+        }
+
+        walkOpenShadowRoots(botEl.shadowRoot, function (root) {
+          injectCodeBlockSizing(root);
+          observeCodeBlockRoot(root);
+        });
+      }
+
+      function startCodeBlockSizing() {
+        applyCodeBlockSizing();
+        setTimeout(applyCodeBlockSizing, 500);
+        setTimeout(applyCodeBlockSizing, 1500);
+        setTimeout(applyCodeBlockSizing, 3000);
       }
 
       function resizeAppFrame() {
@@ -429,6 +499,7 @@
           document.body.appendChild(el);
         }
         botEl = el;
+        startCodeBlockSizing();
 
         // Ensure open state even if attribute handling changes between widget versions.
         setTimeout(function () {
@@ -447,6 +518,7 @@
         el.addEventListener('c7o:bot:open', function () {
           setTimeout(function () {
             startContextBootstrap('bot-open');
+            applyCodeBlockSizing();
           }, 100);
         });
         el.addEventListener('c7o:bot:conversationStart', function (event) {
@@ -455,6 +527,7 @@
             lastConversationIdContexted = conversationId || lastConversationIdContexted;
             setTimeout(function () {
               applyTicketContext('conversation-start');
+              applyCodeBlockSizing();
             }, 80);
           }
         });
@@ -466,21 +539,26 @@
         applyBotTheme(null);
 
         if (window.ZAFClient && typeof window.ZAFClient.init === 'function') {
-          client = window.ZAFClient.init();
-          client.on('app.activated', function () {
+          try {
+            client = window.ZAFClient.init();
+            client.on('app.activated', function () {
+              resizeAppFrame();
+              syncActiveTicket('app-activated');
+              startContextBootstrap('app-activated');
+            });
+            client.on('ticket.id.changed', function () {
+              syncActiveTicket('ticket-id-changed');
+            });
+            window.addEventListener('resize', resizeAppFrame);
+            window.addEventListener('focus', function () {
+              syncActiveTicket('window-focus');
+            });
             resizeAppFrame();
-            syncActiveTicket('app-activated');
-            startContextBootstrap('app-activated');
-          });
-          client.on('ticket.id.changed', function () {
-            syncActiveTicket('ticket-id-changed');
-          });
-          window.addEventListener('resize', resizeAppFrame);
-          window.addEventListener('focus', function () {
-            syncActiveTicket('window-focus');
-          });
-          resizeAppFrame();
-          startTicketMonitor();
+            startTicketMonitor();
+          } catch (e) {
+            client = null;
+            console.warn('[c7o-zendesk-bot] Zendesk client unavailable; running without ticket context.');
+          }
         }
         attachClearButton();
         attachReviewButton();
