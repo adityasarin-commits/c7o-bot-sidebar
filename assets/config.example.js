@@ -1,19 +1,19 @@
 (function (window) {
   window.C7O_BOT_CONFIG = {
-    buildId: 'production-stewartgolf-1.0.8',
+    buildId: 'local-customer-build',
     controls: {
       reviewButtonLabel: 'Review ticket',
       clearButtonLabel: 'Clear chat',
       reviewPrompt: 'Please recommend next steps using the ticket context.'
     },
     widget: {
-      name: 'Stewart Golf Expert Assist',
+      name: 'Customer Expert Assist',
       serviceUrl: 'bot.crescendo.ai',
-      orgId: 'stewartgolf',
-      botId: 'uecn54vigk',
+      orgId: 'YOUR_ORG_ID',
+      botId: 'YOUR_BOT_ID',
       alwaysOpen: true,
       suppressStartupForm: true,
-      logoUrl: 'https://storage.googleapis.com/c7o-yagi5wlved-cdn/stewartgolf/logos/93yhkg3nam_SG_BLACK-LOGO-01-1024x474.png'
+      logoUrl: 'https://example.com/path/to/logo.png'
     },
     assets: {
       primary: {

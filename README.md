@@ -2,14 +2,14 @@
 
 Private Zendesk Support sidebar app that embeds the c7o.ai / Crescendo bot widget for agent assistance.
 
-The app loads the bot inside `assets/iframe.html`, reads widget settings from `assets/config.js`, fetches the active Zendesk ticket context through the Zendesk App Framework SDK, and passes that context into the bot with `setContext`.
+The app loads the bot inside `assets/iframe.html`, reads local widget settings from `assets/config.js`, fetches the active Zendesk ticket context through the Zendesk App Framework SDK, and passes that context into the bot with `setContext`.
 
 ## Project Structure
 
 ```text
 manifest.json              Zendesk private app manifest
 assets/iframe.html         Zendesk iframe app and bot integration logic
-assets/config.js           Bot/widget configuration and theme values
+assets/config.example.js   Public-safe example bot/widget configuration
 assets/logo.png            Zendesk app icon, 320x320
 assets/logo-small.png      Zendesk app icon, 128x128
 translations/              Zendesk app listing text
@@ -17,7 +17,15 @@ translations/              Zendesk app listing text
 
 ## Configuration
 
-Most customer-specific bot settings live in `assets/config.js`:
+Customer-specific bot settings are intentionally not committed to this public repository. Create a local config file before testing or packaging:
+
+```sh
+cp assets/config.example.js assets/config.js
+```
+
+Then edit `assets/config.js` locally.
+
+Most customer-specific bot settings live in local-only `assets/config.js`:
 
 - Bot name, org ID, bot ID, and service URL
 - Widget CSS/JS CDN URLs
@@ -26,6 +34,8 @@ Most customer-specific bot settings live in `assets/config.js`:
 - Widget theme CSS variables
 
 Zendesk app metadata lives in `manifest.json`, including app name, version, app location, and domain whitelist.
+
+`assets/config.js` is ignored by Git so customer-specific org IDs, bot IDs, and branding URLs are not published.
 
 ## Local Testing
 
@@ -50,6 +60,8 @@ Create the private app upload package from the repo root:
 ```sh
 zip -r c7o-ai-expert-assist.zip manifest.json assets translations
 ```
+
+Confirm `assets/config.js` exists locally before building the ZIP. Zendesk loads that file at runtime from `assets/iframe.html`.
 
 The ZIP root must contain:
 
