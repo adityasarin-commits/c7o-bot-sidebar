@@ -26,6 +26,7 @@
       }
     },
     theme: {
+      '--enegelai-bot-width': 'calc(100vw - 25px)',
       '--enegelai-bot-max-height': '100vh',
       '--enegelai-bot-height-top-margin': '0px',
       '--enegelai-bot-height-top-margin-sm': '0px',
