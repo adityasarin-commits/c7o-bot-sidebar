@@ -1,0 +1,35 @@
+{
+  "name": "c7o.ai Expert Assist",
+  "author": {
+    "name": "AIDE Team",
+    "email": "aditya.sarin@crescendo.ai",
+    "url": "https://crescendo.ai"
+  },
+  "defaultLocale": "en-US",
+  "private": true,
+  "version": "1.0.8",
+  "frameworkVersion": "2.0",
+  "domainWhitelist": [
+    "cdn.crescendo.ai",
+    "unpkg.com",
+    "cdn.jsdelivr.net",
+    "static.zdassets.com",
+    "storage.googleapis.com",
+    "bot.stage.crescendo.ai",
+    "*.crescendo.ai",
+    "bot-service.enegel.ai",
+    "*.enegel.ai"
+  ],
+  "location": {
+    "support": {
+      "ticket_sidebar": {
+        "url": "assets/iframe.html",
+        "flexible": true
+      },
+      "new_ticket_sidebar": {
+        "url": "assets/iframe.html",
+        "flexible": true
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "app": {
+    "name": "c7o.ai Expert Assist",
+    "short_description": "Embeds c7o.ai bot in ticket sidebar",
+    "long_description": "Private Zendesk app that renders the c7o.ai chat widget inside Support ticket sidebar.",
+    "installation_instructions": "Install the private app and open a ticket to use the sidebar bot."
+  }
+}

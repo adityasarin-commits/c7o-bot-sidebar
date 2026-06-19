@@ -1,0 +1,512 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>c7o.ai Bot</title>
+  <script src="https://static.zdassets.com/zendesk_app_framework_sdk/2.0/zaf_sdk.min.js"></script>
+  <script src="config.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      height: 100%;
+      min-height: 100%;
+      font-family: Arial, sans-serif;
+      font-size: 16px;
+      overflow: hidden;
+    }
+
+    #app {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    #controls {
+      position: fixed;
+      top: 72px;
+      left: 12px;
+      z-index: 2147483647;
+      pointer-events: none;
+      display: flex;
+      gap: 8px;
+    }
+
+    .action-btn {
+      pointer-events: auto;
+      border: 1px solid #c6c6c6;
+      background: rgba(255, 255, 255, 0.96);
+      color: #1f2937;
+      border-radius: 999px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+    }
+
+    .action-btn:hover {
+      background: #f3f4f6;
+    }
+
+    #bot-root {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    enegelai-bot {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    enegelai-bot::part(anchor) {
+      display: none !important;
+      visibility: hidden !important;
+    }
+
+    #status {
+      padding: 12px;
+      color: #333;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="controls">
+      <button id="review-btn" class="action-btn" type="button"></button>
+      <button id="clear-btn" class="action-btn" type="button"></button>
+    </div>
+    <div id="status">Loading c7o.ai widget...</div>
+    <div id="bot-root"></div>
+  </div>
+  <script>
+    (function () {
+      var config = window.C7O_BOT_CONFIG || {};
+      console.log('[c7o-zendesk-bot] build:', config.buildId || 'unknown');
+      var statusEl = document.getElementById('status');
+      var clearBtnEl = document.getElementById('clear-btn');
+      var reviewBtnEl = document.getElementById('review-btn');
+      var botRootEl = document.getElementById('bot-root');
+      var client = null;
+      var botEl = null;
+      var lastConversationIdContexted = '';
+      var initialContextApplied = false;
+      var activeTicketId = '';
+      var ticketMonitorTimer = null;
+
+      function setStatus(message) {
+        if (statusEl) statusEl.textContent = message;
+      }
+
+      function readConfig(path, fallbackValue) {
+        var current = config;
+        for (var i = 0; i < path.length; i += 1) {
+          if (!current || typeof current !== 'object' || !(path[i] in current)) {
+            return fallbackValue;
+          }
+          current = current[path[i]];
+        }
+        return current;
+      }
+
+      function isNonEmptyString(value) {
+        return typeof value === 'string' && value.trim().length > 0;
+      }
+
+      function applyButtonLabels() {
+        if (reviewBtnEl) reviewBtnEl.textContent = readConfig(['controls', 'reviewButtonLabel'], '');
+        if (clearBtnEl) clearBtnEl.textContent = readConfig(['controls', 'clearButtonLabel'], '');
+      }
+
+      function validateConfig() {
+        var missing = [];
+        var requiredStrings = [
+          ['widget', 'serviceUrl'],
+          ['widget', 'orgId'],
+          ['widget', 'botId'],
+          ['assets', 'primary', 'scriptUrl'],
+          ['assets', 'fallback', 'scriptUrl']
+        ];
+
+        requiredStrings.forEach(function (path) {
+          if (!isNonEmptyString(readConfig(path, ''))) {
+            missing.push(path.join('.'));
+          }
+        });
+
+        if (missing.length) {
+          setStatus('Widget configuration is missing: ' + missing.join(', '));
+          console.error('[c7o-zendesk-bot] invalid config. Missing:', missing);
+          return false;
+        }
+
+        return true;
+      }
+
+      function applyBotTheme(el) {
+        var theme = readConfig(['theme'], {});
+        if (!theme || typeof theme !== 'object') return;
+        [document.documentElement, botRootEl, el].forEach(function (target) {
+          if (!target || !target.style) return;
+          Object.keys(theme).forEach(function (name) {
+            if (isNonEmptyString(name) && name.indexOf('--') === 0 && theme[name] !== null && theme[name] !== undefined) {
+              target.style.setProperty(name, String(theme[name]));
+            }
+          });
+        });
+      }
+
+      function setBotAttribute(el, attributeName, value) {
+        if (value === null || value === undefined || value === '') return;
+        el.setAttribute(attributeName, String(value));
+      }
+
+      function setBooleanBotAttribute(el, attributeName, value) {
+        if (value === true) {
+          el.setAttribute(attributeName, 'true');
+        }
+      }
+
+      function resizeAppFrame() {
+        if (!client) return;
+        var desiredHeight = Math.max(window.innerHeight || 0, 680);
+        client.invoke('resize', {
+          width: '100%',
+          height: desiredHeight + 'px'
+        }).catch(function () {});
+      }
+
+      function appendStylesheet(url) {
+        if (!url) return;
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = url;
+        document.head.appendChild(link);
+      }
+
+      function loadScript(url) {
+        return new Promise(function (resolve, reject) {
+          var script = document.createElement('script');
+          script.src = url;
+          script.async = true;
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+
+      function attachClearButton() {
+        if (!clearBtnEl) return;
+        clearBtnEl.addEventListener('click', function () {
+          clearBotConversation('manual-clear');
+        });
+      }
+
+      function attachReviewButton() {
+        if (!reviewBtnEl) return;
+        reviewBtnEl.addEventListener('click', function () {
+          if (!botEl || typeof botEl.sendMessage !== 'function') return;
+          try {
+            botEl.sendMessage(readConfig(['controls', 'reviewPrompt'], ''));
+          } catch (e) {}
+        });
+      }
+
+      function clearBotConversation(reason) {
+        if (!botEl || typeof botEl.clearConversation !== 'function') return;
+        try {
+          console.log('[c7o-zendesk-bot] clearing conversation (' + (reason || 'unknown') + ')');
+          botEl.clearConversation();
+        } catch (e) {}
+        lastConversationIdContexted = '';
+        initialContextApplied = false;
+        setTimeout(function () {
+          startContextBootstrap(reason || 'clear');
+        }, 200);
+      }
+
+      function sanitizeContextValue(value) {
+        if (value === null || value === undefined) return '';
+        if (Array.isArray(value)) return value.join(', ');
+        if (typeof value === 'object') return '';
+        return String(value);
+      }
+
+      function asObject(value) {
+        return value && typeof value === 'object' ? value : {};
+      }
+
+      function normalizeConversationEvents(events) {
+        if (!Array.isArray(events)) return [];
+        var filtered = events.filter(function (evt) {
+          return evt && evt.message && typeof evt.message.content === 'string';
+        });
+
+        var recent = filtered.slice(-40);
+        return recent.map(function (evt, index) {
+          var author = asObject(evt.author);
+          var channel = asObject(evt.channel);
+          var text = String(evt.message.content || '').replace(/\s+/g, ' ').trim();
+          if (text.length > 1200) text = text.slice(0, 1200) + '...';
+          return {
+            sequence: index + 1,
+            timestamp: sanitizeContextValue(evt.timestamp),
+            authorName: sanitizeContextValue(author.name),
+            authorRole: sanitizeContextValue(author.role),
+            channel: sanitizeContextValue(channel.name),
+            messageText: text
+          };
+        });
+      }
+
+      function buildConversationTranscript(events) {
+        return events.map(function (evt) {
+          return '[' + evt.sequence + '] ' + evt.timestamp + ' | ' + evt.authorRole + ' | ' + evt.authorName + ': ' + evt.messageText;
+        }).join('\n');
+      }
+
+      function buildMessageLabeledMap(events) {
+        var map = {};
+        events.forEach(function (evt) {
+          var idx = String(evt.sequence).padStart(2, '0');
+          map['Message_' + idx + '_Author'] = evt.authorName;
+          map['Message_' + idx + '_Role'] = evt.authorRole;
+          map['Message_' + idx + '_Timestamp'] = evt.timestamp;
+          map['Message_' + idx + '_Text'] = evt.messageText;
+        });
+        return map;
+      }
+
+      function buildTicketContext(data) {
+        var requester = asObject(data['ticket.requester']);
+        var assignee = asObject(data['ticket.assignee']);
+        var assigneeUser = asObject(assignee.user);
+        var assigneeGroup = asObject(assignee.group);
+        var organization = asObject(data['ticket.organization']);
+        var brand = asObject(data['ticket.brand']);
+        var messages = normalizeConversationEvents(data['ticket.conversation']);
+
+        var context = {
+          ContextPurpose: 'Agent assist context for current Zendesk case. Use case details and message history to help the agent.',
+          CaseId: sanitizeContextValue(data['ticket.id']),
+          CaseSubject: sanitizeContextValue(data['ticket.subject']),
+          CaseDescription: sanitizeContextValue(data['ticket.description']),
+          CaseStatus: sanitizeContextValue(data['ticket.status']),
+          CasePriority: sanitizeContextValue(data['ticket.priority']),
+          CaseType: sanitizeContextValue(data['ticket.type']),
+          CaseTags: sanitizeContextValue(data['ticket.tags']),
+          CaseRequesterName: sanitizeContextValue(requester.name),
+          CaseRequesterEmail: sanitizeContextValue(requester.email),
+          CaseRequesterRole: sanitizeContextValue(requester.role),
+          CaseOrganization: sanitizeContextValue(organization.name),
+          CaseBrandName: sanitizeContextValue(brand.name),
+          CaseBrandSubdomain: sanitizeContextValue(brand.subdomain),
+          CaseAssigneeName: sanitizeContextValue(assigneeUser.name),
+          CaseAssigneeEmail: sanitizeContextValue(assigneeUser.email),
+          CaseAssigneeGroup: sanitizeContextValue(assigneeGroup.name),
+          CurrentAgentName: sanitizeContextValue(data['currentUser.name']),
+          CaseMessageCount: messages.length,
+          CaseMessages: messages,
+          CaseTranscript: buildConversationTranscript(messages)
+        };
+
+        var labeledMessages = buildMessageLabeledMap(messages);
+        Object.keys(labeledMessages).forEach(function (key) {
+          context[key] = labeledMessages[key];
+        });
+
+        // Keep backward-compatibility key that your bot flow already used.
+        context.TicketId = context.CaseId;
+        return context;
+      }
+
+      function hasMinimumContext(context) {
+        return !!(context && context.CaseId);
+      }
+
+      function logContextPreview(context) {
+        console.log('[c7o-zendesk-bot] setContext keys:', Object.keys(context).length, '| CaseId:', context.CaseId, '| CaseMessageCount:', context.CaseMessageCount);
+      }
+
+      async function applyTicketContext(reason) {
+        if (!client || !botEl || typeof botEl.setContext !== 'function') return;
+        try {
+          var data = await client.get([
+            'ticket.id',
+            'ticket.subject',
+            'ticket.description',
+            'ticket.status',
+            'ticket.priority',
+            'ticket.type',
+            'ticket.tags',
+            'ticket.requester',
+            'ticket.organization',
+            'ticket.brand',
+            'ticket.assignee',
+            'ticket.conversation',
+            'currentUser.name'
+          ]);
+          var context = buildTicketContext(data || {});
+          if (!hasMinimumContext(context)) return;
+          logContextPreview(context);
+          console.log('[c7o-zendesk-bot] setContext attempt (' + (reason || 'unknown') + ')');
+          botEl.setContext(context);
+          initialContextApplied = true;
+        } catch (e) {}
+      }
+
+      async function syncActiveTicket(reason) {
+        if (!client) return;
+        try {
+          var data = await client.get(['ticket.id']);
+          var nextTicketId = sanitizeContextValue((data || {})['ticket.id']);
+          if (!nextTicketId) return;
+
+          if (!activeTicketId) {
+            activeTicketId = nextTicketId;
+            console.log('[c7o-zendesk-bot] active ticket initialized (' + (reason || 'unknown') + '):', activeTicketId);
+            return;
+          }
+
+          if (activeTicketId !== nextTicketId) {
+            console.log('[c7o-zendesk-bot] ticket changed from', activeTicketId, 'to', nextTicketId, '(' + (reason || 'unknown') + ')');
+            activeTicketId = nextTicketId;
+            clearBotConversation('ticket-change');
+          }
+        } catch (e) {}
+      }
+
+      function startTicketMonitor() {
+        if (ticketMonitorTimer) return;
+        ticketMonitorTimer = window.setInterval(function () {
+          syncActiveTicket('interval-check');
+        }, 1500);
+      }
+
+      function startContextBootstrap(reason) {
+        var attempts = 0;
+        var maxAttempts = 10;
+        function attempt() {
+          attempts += 1;
+          syncActiveTicket((reason || 'bootstrap') + '-ticket-check-' + attempts);
+          applyTicketContext((reason || 'bootstrap') + '-attempt-' + attempts);
+          if (initialContextApplied || attempts >= maxAttempts) return;
+          setTimeout(attempt, 500);
+        }
+        attempt();
+      }
+
+      function renderBot() {
+        if (!customElements.get('enegelai-bot')) {
+          throw new Error('enegelai-bot custom element not registered.');
+        }
+
+        if (statusEl) {
+          statusEl.remove();
+        }
+
+        var el = document.createElement('enegelai-bot');
+        el.style.width = '100%';
+        el.style.height = '100%';
+        applyBotTheme(el);
+
+        setBotAttribute(el, 'name', readConfig(['widget', 'name'], ''));
+        setBotAttribute(el, 'url', readConfig(['widget', 'serviceUrl'], ''));
+        setBotAttribute(el, 'org-id', readConfig(['widget', 'orgId'], ''));
+        setBotAttribute(el, 'bot-id', readConfig(['widget', 'botId'], ''));
+        setBooleanBotAttribute(el, 'always-open', readConfig(['widget', 'alwaysOpen'], true));
+        setBooleanBotAttribute(el, 'suppress-startup-form', readConfig(['widget', 'suppressStartupForm'], true));
+        setBotAttribute(el, 'logo-url', readConfig(['widget', 'logoUrl'], ''));
+        if (botRootEl) {
+          botRootEl.innerHTML = '';
+          botRootEl.appendChild(el);
+        } else {
+          document.body.appendChild(el);
+        }
+        botEl = el;
+
+        // Ensure open state even if attribute handling changes between widget versions.
+        setTimeout(function () {
+          if (typeof el.setOpen === 'function') {
+            try {
+              el.setOpen(true);
+            } catch (e) {}
+          }
+        }, 400);
+
+        // Bootstrap context early and retry while widget/Zendesk finishes init.
+        startContextBootstrap('render');
+        setTimeout(resizeAppFrame, 500);
+
+        // Keep context aligned with the bot lifecycle.
+        el.addEventListener('c7o:bot:open', function () {
+          setTimeout(function () {
+            startContextBootstrap('bot-open');
+          }, 100);
+        });
+        el.addEventListener('c7o:bot:conversationStart', function (event) {
+          var conversationId = event && event.detail && event.detail.conversationId ? event.detail.conversationId : '';
+          if (!conversationId || conversationId !== lastConversationIdContexted) {
+            lastConversationIdContexted = conversationId || lastConversationIdContexted;
+            setTimeout(function () {
+              applyTicketContext('conversation-start');
+            }, 80);
+          }
+        });
+      }
+
+      async function init() {
+        applyButtonLabels();
+        if (!validateConfig()) return;
+        applyBotTheme(null);
+
+        if (window.ZAFClient && typeof window.ZAFClient.init === 'function') {
+          client = window.ZAFClient.init();
+          client.on('app.activated', function () {
+            resizeAppFrame();
+            syncActiveTicket('app-activated');
+            startContextBootstrap('app-activated');
+          });
+          client.on('ticket.id.changed', function () {
+            syncActiveTicket('ticket-id-changed');
+          });
+          window.addEventListener('resize', resizeAppFrame);
+          window.addEventListener('focus', function () {
+            syncActiveTicket('window-focus');
+          });
+          resizeAppFrame();
+          startTicketMonitor();
+        }
+        attachClearButton();
+        attachReviewButton();
+
+        appendStylesheet(readConfig(['assets', 'primary', 'stylesheetUrl'], ''));
+
+        try {
+          await loadScript(readConfig(['assets', 'primary', 'scriptUrl'], ''));
+          renderBot();
+          return;
+        } catch (e1) {
+          try {
+            appendStylesheet(readConfig(['assets', 'fallback', 'stylesheetUrl'], ''));
+            await loadScript(readConfig(['assets', 'fallback', 'scriptUrl'], ''));
+            renderBot();
+            return;
+          } catch (e2) {
+            setStatus('Widget failed to load. Check Zendesk app iframe console/network for CSP or CDN blocking.');
+          }
+        }
+      }
+
+      init().catch(function () {
+        setStatus('Widget failed to initialize.');
+      });
+    })();
+  </script>
+</body>
+</html>
